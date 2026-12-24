@@ -1,0 +1,105 @@
+rules_version = '2';
+
+// RESRECTION — Reference Cloud Firestore Security Rules (Production Template)
+// Deploy when Firebase backend configuration is completed.
+// Core Invariant: Clients can NEVER mutate authoritative wallet balances,
+// transaction ledgers, tournament prizes, leaderboard points, or admin roles.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'ADMIN';
+    }
+
+    // Player profiles: users may update only non-authoritative display fields
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(uid)
+        && request.resource.data.role == 'PLAYER'
+        && !('wallet' in request.resource.data);
+      allow update: if isOwner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['username', 'displayName', 'freeFireId', 'avatarId', 'settings'])
+        || isAdmin();
+      allow delete: if false;
+    }
+
+    // Authoritative wallet summary — SERVER/CLOUD FUNCTIONS ONLY for writes
+    match /wallets/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Immutable transaction ledger — SERVER/CLOUD FUNCTIONS ONLY for writes
+    match /transactions/{txId} {
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    // Tournaments — public read when published, admin-only write
+    match /tournaments/{tournamentId} {
+      allow read: if resource.data.isPublished == true || isAdmin();
+      allow write: if isAdmin();
+
+      match /registrations/{uid} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow write: if false; // Written via callable Cloud Function after capacity & entry verification
+      }
+    }
+
+    // Teams
+    match /teams/{teamId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.captainUid == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.captainUid == request.auth.uid || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Matches & room details — room secrets restricted to registered players via Cloud Functions
+    match /matches/{matchId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // Leaderboards — public read, server/admin write
+    match /leaderboard/{entryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Game mode configs — public read, admin write
+    match /game_modes/{modeId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Announcements — public read, admin write
+    match /announcements/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Notifications — per-user read & mark-read only
+    match /notifications/{id} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow create, delete: if false;
+    }
+
+    // Audit logs — admin read only, strictly append-only by backend
+    match /audit_logs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

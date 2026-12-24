@@ -1,0 +1,6 @@
+{
+  "name": "RESRECTION",
+  "description": "RISE. COMPETE. CONQUER. Premium native Android esports tournament platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
